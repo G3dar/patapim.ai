@@ -1,0 +1,289 @@
+{
+  "version": "0cad0c176c06",
+  "tools": [
+    {
+      "name": "get_overview",
+      "title": "Overview of terminals",
+      "description": "Start here. Shows every terminal open in PATAPIM on this computer, grouped by project: which AI agent (Claude Code, Codex, …) runs in it, whether it is working, idle, finished or waiting for the user's answer, when it was last active and the last request it was given. Use the terminal ids it returns with the other tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Only show terminals whose project name or path contains this text."
+          },
+          "include_shells": {
+            "type": "boolean",
+            "description": "Also list plain shells one by one (default: they are only counted)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Overview of terminals",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "list_projects",
+      "title": "List projects",
+      "description": "Lists the projects (folders) registered in PATAPIM on this computer, with how many terminals each has open. Use a project name from here with start_agent, list_tasks and add_task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_archived": {
+            "type": "boolean",
+            "description": "Also list archived projects (default false)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "List projects",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "read_terminal",
+      "title": "Read a terminal",
+      "description": "Returns the recent text on a terminal's screen — what the AI agent or shell printed last. Use it to see an agent's answer, a question it is asking, or command output.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal id from get_overview, e.g. \"term-3\"."
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 300,
+            "description": "How many lines from the end to return (default 60, max 300)."
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Read a terminal",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "wait_for_terminal",
+      "title": "Wait for a terminal to finish",
+      "description": "Waits until the agent in a terminal stops working (finished, or stopped to ask something), then returns its state and the last lines of its screen. Call it after send_to_terminal or start_agent. If the agent is still working when the timeout expires it says so — call it again to keep waiting.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal id from get_overview, e.g. \"term-3\"."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 45,
+            "description": "How long to wait (default 30, max 45)."
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 300,
+            "description": "Lines of screen to return (default 40)."
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Wait for a terminal to finish",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": false
+      }
+    },
+    {
+      "name": "send_to_terminal",
+      "title": "Send text to a terminal",
+      "description": "Types text into a terminal and (by default) presses Enter. In a terminal running an AI agent this sends it a prompt or answers its question; in a plain shell it runs a command on the user's computer. Follow up with wait_for_terminal to get the result.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal id from get_overview, e.g. \"term-3\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "The text to type, sent literally."
+          },
+          "press_enter": {
+            "type": "boolean",
+            "description": "Press Enter after typing (default true)."
+          }
+        },
+        "required": [
+          "terminal",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Send text to a terminal",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "idempotentHint": false
+      }
+    },
+    {
+      "name": "press_keys",
+      "title": "Press keys in a terminal",
+      "description": "Presses special keys in a terminal, in order: to choose an option in an agent's menu or permission prompt (arrow keys, a digit, enter), to interrupt it (escape, ctrl+c) or to toggle Claude Code's plan mode (shift+tab). Named keys: enter, escape, tab, shift+tab, up, down, left, right, ctrl+c, ctrl+d, backspace, space. A single character such as \"1\" or \"y\" is typed as is.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal id from get_overview, e.g. \"term-3\"."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Keys to press in order, e.g. [\"down\", \"enter\"]."
+          }
+        },
+        "required": [
+          "terminal",
+          "keys"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Press keys in a terminal",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "idempotentHint": false
+      }
+    },
+    {
+      "name": "start_agent",
+      "title": "Start an AI agent",
+      "description": "Opens a new terminal in a project and starts an AI coding agent in it (Claude Code by default), optionally giving it a first prompt. Prefer send_to_terminal when a terminal from get_overview already has the context for the request. Returns the new terminal id; follow up with wait_for_terminal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name from list_projects."
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "antigravity",
+              "shell"
+            ],
+            "description": "Which agent to start (default \"claude\"). \"shell\" opens a plain terminal."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "First request to give the agent once it has started."
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Start an AI agent",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "idempotentHint": false
+      }
+    },
+    {
+      "name": "list_tasks",
+      "title": "List project tasks",
+      "description": "Lists the tasks in a project's PATAPIM Tasks panel with their status (pending, in_progress, ready_to_test, completed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name from list_projects."
+          },
+          "include_completed": {
+            "type": "boolean",
+            "description": "Also list completed tasks (default false)."
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "List project tasks",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "add_task",
+      "title": "Add a project task",
+      "description": "Adds a task to a project's PATAPIM Tasks panel, for the user or an agent to pick up later.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name from list_projects."
+          },
+          "text": {
+            "type": "string",
+            "description": "The task, in one or two sentences."
+          }
+        },
+        "required": [
+          "project",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Add a project task",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": false
+      }
+    }
+  ]
+}

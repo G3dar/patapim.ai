@@ -36,7 +36,7 @@ export const POST: APIRoute = async (context) => {
     return new Response(JSON.stringify({ error: 'Device not found' }), { status: 404, headers });
   }
 
-  let body: { tunnelUrl?: string; terminalCount?: number; terminalCounts?: { attention: number; busy: number; planMode: number; idle: number }; deviceName?: string; platform?: string; appVersion?: string; lastPrompt?: string; syncthingDeviceId?: string; syncthingAddresses?: string[]; remoteUI?: string; macs?: string[]; instanceId?: string } = {};
+  let body: { tunnelUrl?: string; terminalCount?: number; terminalCounts?: { attention: number; busy: number; planMode: number; idle: number }; deviceName?: string; platform?: string; appVersion?: string; lastPrompt?: string; syncthingDeviceId?: string; syncthingAddresses?: string[]; remoteUI?: string; mcpBridge?: boolean; macs?: string[]; instanceId?: string } = {};
   try {
     body = await context.request.json();
   } catch {}
@@ -75,6 +75,10 @@ export const POST: APIRoute = async (context) => {
   // this device. 'simple' = plain mobile HTML (/remote-mobile); anything else
   // = the rich app-copy (/remotedesk). /remote reads this to route the phone.
   if (body.remoteUI !== undefined) device.remoteUI = body.remoteUI === 'simple' ? 'simple' : 'desktop';
+  // Whether this machine accepts tool calls from AI apps connected at
+  // patapim.ai/mcp (its Preferences toggle). Apps older than the bridge never
+  // send the field, which lib/mcp/bridge.ts reads as "needs an update".
+  if (typeof body.mcpBridge === 'boolean') device.mcpBridge = body.mcpBridge;
   // Syncthing device ID for folder-sync mesh formation. A 56-char base32 ID in
   // 7 dash-separated groups; validate loosely so a malformed value can't poison
   // peers' Syncthing configs. Empty string clears it (device stopped syncing).

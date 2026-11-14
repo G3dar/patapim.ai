@@ -1,0 +1,279 @@
+---
+// OAuth consent screen for the remote MCP server (patapim.ai/mcp): the one
+// browser-facing step of connecting an AI app (ChatGPT, Claude…) to the
+// user's PATAPIM. Everything machine-facing lives in lib/mcp/routes.ts.
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getUserFromRequest, parseCookie, assertSameOrigin } from '../../lib/auth';
+import { issuerFor, parseAuthorizeRequest, consentCsrf, mintAuthorizationCode, withParams } from '../../lib/mcp/oauth';
+import { listComputers } from '../../lib/mcp/bridge';
+
+const env = Astro.locals.runtime.env;
+const issuer = issuerFor(env);
+
+const check = await parseAuthorizeRequest(env, issuer, Astro.url.searchParams);
+// A request we can answer at the app's own redirect address goes back there;
+// one whose redirect address cannot be trusted stops on an error page.
+if (!check.ok && !check.fatal) return Astro.redirect(check.redirect, 302);
+const fatalMessage = !check.ok ? check.message : '';
+
+const user = await getUserFromRequest(env.SESSIONS, Astro.request);
+if (check.ok && !user) {
+  return Astro.redirect(`/signin?returnTo=${encodeURIComponent(`/oauth/authorize${Astro.url.search}`)}`);
+}
+
+let formError = '';
+let csrf = '';
+if (check.ok && user) {
+  csrf = await consentCsrf(env, parseCookie(Astro.request) || '', check.req);
+  if (Astro.request.method === 'POST') {
+    const form = await Astro.request.formData();
+    // Same-origin POST only: from the canonical site, or from the host that
+    // served this page (www).
+    const sameOrigin = assertSameOrigin(Astro.request, issuer) || assertSameOrigin(Astro.request, Astro.url.origin);
+    if (!sameOrigin || form.get('csrf') !== csrf) {
+      formError = 'This approval expired. Review the request and choose again.';
+    } else if (form.get('decision') === 'approve') {
+      const code = await mintAuthorizationCode(env, check.req, user);
+      return Astro.redirect(withParams(check.req.redirectUri, { code, state: check.req.state, iss: issuer }), 303);
+    } else {
+      return Astro.redirect(withParams(check.req.redirectUri, {
+        error: 'access_denied',
+        error_description: 'The user declined the connection',
+        state: check.req.state,
+        iss: issuer,
+      }), 303);
+    }
+  }
+}
+
+const appName = check.ok ? check.req.client.client_name : '';
+let returnHost = '';
+if (check.ok) {
+  try {
+    const u = new URL(check.req.redirectUri);
+    returnHost = u.protocol === 'https:' || u.protocol === 'http:' ? u.host : `${u.protocol}//`;
+  } catch { /* validated already */ }
+}
+// The app name is whatever the app registered — the address it returns to is
+// the part that cannot be faked, so that is what tells the user who is asking.
+const knownHost = /(^|\.)(chatgpt\.com|openai\.com|claude\.ai|claude\.com|anthropic\.com)$/.test(returnHost);
+const computers = check.ok && user ? await listComputers(env, user.googleId) : [];
+---
+
+<BaseLayout title="Connect an AI app — PATAPIM" description="Approve an AI app's access to your PATAPIM terminals.">
+  <main class="authz-page">
+    <div class="authz-wrap">
+      <a href="/" class="auth-brand"><span class="auth-brand-icon">❯_</span><span class="auth-brand-sep">/</span><span class="auth-brand-name">patapim</span></a>
+      <div class="card">
+        {fatalMessage && (
+          <>
+            <h1>Can't connect this app</h1>
+            <p class="muted">{fatalMessage}</p>
+          </>
+        )}
+
+        {check.ok && user && (
+          <>
+            <div class="eyebrow tv-label"><span class="tv-label-prompt">$</span> patapim connect <span class="tv-dim">— AI app</span></div>
+            <h1 class="title"><span class="app">{appName}</span> wants to connect to your PATAPIM</h1>
+            <p class="meta">Signed in as <strong>{user.email}</strong></p>
+
+            <div class="detail-grid">
+              <div class="detail-row">
+                <span class="detail-label">Returns to</span>
+                <span class="detail-value">
+                  <code>{returnHost}</code>
+                  {!knownHost && <span class="pill pill-warn">unverified app</span>}
+                </span>
+              </div>
+            </div>
+            {!knownHost && (
+              <p class="warn">Only approve if you started this connection yourself, from an app you trust.</p>
+            )}
+
+            <p class="authz-section">It will be able to</p>
+            <ul class="can">
+              <li>See your projects and terminals, and read what is on them</li>
+              <li>Type into your terminals: prompts for your AI agents, keystrokes, and <strong>commands that run on your computer</strong></li>
+              <li>Start AI agents in your projects</li>
+              <li>Read and add project tasks</li>
+            </ul>
+
+            <p class="authz-section">On these computers</p>
+            {computers.length === 0 && (
+              <p class="muted">No computer is linked to this account yet. Install PATAPIM and sign in, and it will be reachable right away.</p>
+            )}
+            {computers.length > 0 && (
+              <ul class="computers">
+                {computers.map((c) => (
+                  <li>
+                    <span class={`dot ${c.online && c.mcpBridge === true ? 'on' : ''}`}></span>
+                    <span class="cname">{c.name}</span>
+                    <span class="cstate">
+                      {!c.online ? 'offline' : c.mcpBridge === true ? 'online' : c.mcpBridge === false ? 'AI apps turned off' : 'needs a PATAPIM update'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {formError && <p class="form-msg error">{formError}</p>}
+
+            <form method="POST" action={`/oauth/authorize${Astro.url.search}`} class="actions">
+              <input type="hidden" name="csrf" value={csrf} />
+              <button class="authz-btn authz-approve" type="submit" name="decision" value="approve">Approve</button>
+              <button class="authz-btn authz-deny" type="submit" name="decision" value="deny">Deny</button>
+            </form>
+
+            <p class="fineprint">
+              Disconnect it any time from your <a href="/account">account page</a>, or turn AI app connections off for one
+              computer in PATAPIM → Preferences → Local API.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  </main>
+</BaseLayout>
+
+<style>
+  .authz-page {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 96px 16px var(--space-4xl);
+    background: var(--bg-deep);
+  }
+  .authz-wrap { max-width: 520px; width: 100%; }
+  .auth-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-secondary);
+    text-decoration: none;
+    margin: 0 0 14px 2px;
+  }
+  .auth-brand:hover .auth-brand-name { color: var(--text-primary); }
+  .auth-brand-icon {
+    background: var(--p-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    font-weight: 700;
+  }
+  .auth-brand-sep { color: var(--text-muted); }
+  .auth-brand-name { letter-spacing: 0.05em; transition: color 120ms; }
+
+  .card {
+    position: relative;
+    width: 100%;
+    background: linear-gradient(180deg, #0b0b0e 0%, #070708 100%);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    padding: 30px 28px;
+  }
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, #c26bf0, #8b7cf8, #22d3ee);
+    opacity: 0.7;
+  }
+  .eyebrow { margin-bottom: 10px; }
+  h1 {
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--text-primary);
+    margin: 0 0 8px;
+  }
+  .title .app { color: var(--cy); overflow-wrap: anywhere; }
+  .meta { color: var(--text-secondary); font-size: 13px; margin: 0 0 18px; }
+  .muted { color: var(--text-tertiary); font-size: 13px; line-height: 1.6; margin: 0 0 14px; }
+
+  .detail-grid { padding: 12px 0; border-top: 1px solid var(--border-subtle); }
+  .detail-row { display: flex; align-items: baseline; gap: 12px; font-size: 13px; }
+  .detail-label {
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    min-width: 78px;
+  }
+  .detail-value { color: var(--text-primary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .detail-value code { background: var(--bg-tertiary); padding: 2px 6px; font-size: 12px; overflow-wrap: anywhere; }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .pill-warn { background: rgba(216, 180, 90, 0.12); color: var(--warning); }
+  .warn { color: var(--warning); font-size: 12.5px; line-height: 1.55; margin: 0 0 6px; }
+
+  .authz-section {
+    color: var(--text-tertiary);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin: 16px 0 8px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .can, .computers { list-style: none; margin: 0; padding: 0; }
+  .can li {
+    position: relative;
+    padding: 3px 0 3px 18px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .can li::before { content: '›'; position: absolute; left: 2px; color: var(--cy); }
+  .can strong { color: var(--text-primary); font-weight: 600; }
+  .computers li { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 13px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .dot.on { background: var(--success); box-shadow: 0 0 8px rgba(74, 222, 128, 0.5); }
+  .cname { color: var(--text-primary); font-family: var(--font-mono); overflow-wrap: anywhere; }
+  .cstate { color: var(--text-tertiary); font-size: 12px; margin-left: auto; white-space: nowrap; }
+
+  .actions { display: flex; gap: 12px; margin-top: 22px; }
+  .authz-btn {
+    flex: 1;
+    padding: 12px 18px;
+    border-radius: 0;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: box-shadow var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  }
+  .authz-approve { background: linear-gradient(90deg, #c26bf0, #8b7cf8, #22d3ee); color: #000; }
+  .authz-approve:hover { box-shadow: 0 0 28px rgba(139, 124, 248, 0.35); }
+  .authz-deny {
+    background: transparent;
+    color: var(--text-secondary);
+    border-color: var(--border-default);
+    flex: 0 0 auto;
+    padding-left: 22px;
+    padding-right: 22px;
+  }
+  .authz-deny:hover { border-color: rgba(242, 109, 109, 0.5); color: var(--error); }
+
+  .fineprint { color: var(--text-tertiary); font-size: 12px; line-height: 1.6; margin: 18px 0 0; }
+  .fineprint a { color: var(--cy); }
+  .form-msg { margin: 16px 0 0; padding: 10px 12px; font-size: 12.5px; }
+  .form-msg.error { background: var(--error-subtle); color: var(--error); }
+</style>

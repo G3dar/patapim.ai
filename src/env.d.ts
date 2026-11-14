@@ -16,6 +16,9 @@ interface Env {
   DEEP_TESTS: KVNamespace;
   RELEASES: R2Bucket;
   MKT_PUSH_SECRET: string;
+  // Signs the remote-MCP OAuth codes / access tokens (lib/mcp/oauth.ts).
+  // Set with: wrangler secret put MCP_OAUTH_SECRET
+  MCP_OAUTH_SECRET: string;
   DISCORD_BOT_TOKEN: string;
   DISCORD_CHANNEL_ID: string;
   TELEGRAM_BOT_TOKEN: string;
