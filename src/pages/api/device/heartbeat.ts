@@ -160,5 +160,16 @@ export const POST: APIRoute = async (context) => {
     }
   }
 
-  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+  // Whether an AI app (ChatGPT, Claude…) is connected to this account at
+  // patapim.ai/mcp. Only then does the app publish its project index
+  // (api/device/mcp-index.ts) — no connector, nothing leaves the machine.
+  let mcpConnected = false;
+  if (device.googleId) {
+    try {
+      const grants = JSON.parse((await env.LICENSES.get(`mcp-grants:${device.googleId}`)) || '[]');
+      mcpConnected = Array.isArray(grants) && grants.length > 0;
+    } catch { /* treated as not connected */ }
+  }
+
+  return new Response(JSON.stringify({ ok: true, mcpConnected }), { status: 200, headers });
 };

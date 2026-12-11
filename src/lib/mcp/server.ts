@@ -16,6 +16,7 @@
 import defaultCatalog from './defaultCatalog.json';
 import { SCOPE, CORS_HEADERS, issuerFor, json, verifyAccessToken, type McpEnv, type McpPrincipal } from './oauth';
 import { listComputers, reachable, callComputer, type Computer } from './bridge';
+import { loadIndex, renderIndex } from './deviceIndex';
 
 const SERVER_VERSION = '1.0.0';
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -29,6 +30,7 @@ const INSTRUCTIONS = [
   'Call get_overview first to see the terminals and what each agent is doing. Use read_terminal to read an agent\'s output, send_to_terminal to give it a request or answer its question, then wait_for_terminal for the result.',
   'Prefer continuing in a terminal that already has the context over start_agent.',
   'If the user has several computers online, pass `computer` (names come from list_computers).',
+  'To find where something lives across ALL of the user computers — including ones that are asleep or off — call get_index (optionally with a search query): it is the map of every project and terminal on every machine. Then use the live tools on the computer it points to.',
 ].join(' ');
 
 const COMPUTER_PARAM = {
@@ -46,6 +48,25 @@ const LIST_COMPUTERS_TOOL = {
   annotations: { title: 'List computers', readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   securitySchemes: SECURITY,
 };
+
+const GET_INDEX_TOOL = {
+  name: 'get_index',
+  title: 'Index of all computers',
+  description: 'The map of everything in PATAPIM across ALL of the user computers, including ones that are asleep or off: every project (folder) with its path, its terminals (which AI agent, state, last request it was given, when it was last active) and its open tasks. Answered from a snapshot each computer publishes every few minutes, so it works when a computer cannot be reached. Use it to find which computer and project something lives in, then use the live tools there. Pass `query` to search instead of listing everything.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'Only show projects where the project name or path, a terminal name, a last request or a task contains all of these words.' },
+      computer: { type: 'string', description: 'Only show this computer (a name from list_computers).' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: 'Index of all computers', readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  securitySchemes: SECURITY,
+};
+
+/** Tools answered by this worker itself, with no computer involved. */
+const SITE_TOOLS = [LIST_COMPUTERS_TOOL, GET_INDEX_TOOL];
 
 type Ctx = { waitUntil(p: Promise<unknown>): void };
 
@@ -125,6 +146,13 @@ async function callTool(env: McpEnv, principal: McpPrincipal, params: any): Prom
     : {};
   const computers = await listComputers(env, principal.googleId);
   if (name === 'list_computers') return text(describeComputers(computers));
+  if (name === 'get_index') {
+    const entries = await Promise.all(computers.map(async (computer) => ({ computer, index: await loadIndex(env, computer.token) })));
+    return text(renderIndex(entries, {
+      query: typeof args.query === 'string' ? args.query : '',
+      computer: typeof args.computer === 'string' ? args.computer : '',
+    }));
+  }
 
   const wanted = typeof args.computer === 'string' ? args.computer.trim() : '';
   delete args.computer;
@@ -195,7 +223,7 @@ async function handleMessage(msg: any, env: McpEnv, ctx: Ctx, principal: McpPrin
       case 'tools/list': {
         const computers = await listComputers(env, principal.googleId);
         const tools = await loadCatalog(env, ctx, principal, reachable(computers));
-        return rpcResult(msg.id, { tools: [LIST_COMPUTERS_TOOL, ...tools.map(decorate)] });
+        return rpcResult(msg.id, { tools: [...SITE_TOOLS, ...tools.map(decorate)] });
       }
       case 'tools/call':
         return rpcResult(msg.id, await callTool(env, principal, msg.params));
