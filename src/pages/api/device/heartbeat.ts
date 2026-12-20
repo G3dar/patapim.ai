@@ -36,7 +36,7 @@ export const POST: APIRoute = async (context) => {
     return new Response(JSON.stringify({ error: 'Device not found' }), { status: 404, headers });
   }
 
-  let body: { tunnelUrl?: string; terminalCount?: number; terminalCounts?: { attention: number; busy: number; planMode: number; idle: number }; deviceName?: string; platform?: string; appVersion?: string; lastPrompt?: string; syncthingDeviceId?: string; syncthingAddresses?: string[]; remoteUI?: string; mcpBridge?: boolean; macs?: string[]; instanceId?: string } = {};
+  let body: { tunnelUrl?: string; terminalCount?: number; terminalCounts?: { attention: number; busy: number; planMode: number; idle: number }; deviceName?: string; platform?: string; appVersion?: string; update?: { state?: unknown; target?: unknown; error?: unknown; at?: unknown }; lastPrompt?: string; syncthingDeviceId?: string; syncthingAddresses?: string[]; remoteUI?: string; mcpBridge?: boolean; macs?: string[]; instanceId?: string } = {};
   try {
     body = await context.request.json();
   } catch {}
@@ -70,6 +70,16 @@ export const POST: APIRoute = async (context) => {
   // App version from electron app.getVersion() — cap length so a hostile
   // client can't bloat the KV record.
   if (typeof body.appVersion === 'string' && body.appVersion.length <= 32) device.appVersion = body.appVersion;
+  // Where the install stands on updating (apps >= 1.5.37): offered, downloaded,
+  // or an install that did not take. Lets /admin tell a machine that never
+  // clicked Update from one where updating is failing. Every field is capped.
+  if (body.update && typeof body.update === 'object') {
+    const str = (v: unknown, max: number) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+    const state = str(body.update.state, 32);
+    if (state) {
+      device.update = { state, target: str(body.update.target, 32), error: str(body.update.error, 200), at: str(body.update.at, 32) };
+    }
+  }
   if (body.lastPrompt) device.lastPrompt = body.lastPrompt;
   // Per-machine mobile UI preference: which UI a phone gets when remoting into
   // this device. 'simple' = plain mobile HTML (/remote-mobile); anything else

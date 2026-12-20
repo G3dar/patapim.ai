@@ -40,6 +40,7 @@ export const GET: APIRoute = async (context) => {
     country: string;
     platform: string;
     appVersion: string;
+    update: { state: string; target: string | null; error: string | null; at: string | null } | null;
     ownerName: string;
     ownerEmail: string;
     ownerPicture: string;
@@ -61,6 +62,7 @@ export const GET: APIRoute = async (context) => {
       country: d.country || '',
       platform: d.platform || '',
       appVersion: d.appVersion || '',
+      update: d.update || null,
       ownerName: owner?.name || '',
       ownerEmail: owner?.email || d.email || '',
       ownerPicture: owner?.picture || '',

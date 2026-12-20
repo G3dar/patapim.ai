@@ -1855,7 +1855,10 @@ if (!isAdmin(user)) {
         const name = u.ownerName || u.ownerEmail?.split('@')[0] || 'Unknown';
         const location = [u.city, u.country].filter(Boolean).join(', ');
         const baseDetail = location || u.deviceName || u.platform || '';
-        const detail = u.appVersion ? [baseDetail, 'v' + u.appVersion].filter(Boolean).join(' · ') : baseDetail;
+        // Only the states that explain why a machine is behind are worth a row.
+        const upd = u.update && ['install-failed', 'not-installed', 'error', 'check-error', 'downloaded'].includes(u.update.state)
+          ? u.update.state + (u.update.target ? ' ' + u.update.target : '') : '';
+        const detail = u.appVersion ? [baseDetail, 'v' + u.appVersion, upd].filter(Boolean).join(' · ') : baseDetail;
         const hasPrompt = !!u.lastPrompt;
         const promptLabel = hasPrompt ? timeAgo(u.lastPrompt) : (u.lastSeen ? timeAgo(u.lastSeen) : '\u2014');
         const timeTooltip = hasPrompt
@@ -1863,7 +1866,7 @@ if (!isAdmin(user)) {
           : (u.lastSeen ? 'Last online: ' + new Date(u.lastSeen).toLocaleString() : '');
         const joined = joinedAgo(u.ownerCreatedAt);
         return `
-          <div class="sidebar-user" title="${esc(u.ownerEmail)}&#10;${esc(u.deviceName)}${u.appVersion ? ' · v' + esc(u.appVersion) : ''}${location ? '&#10;' + esc(location) : ''}${timeTooltip ? '&#10;' + timeTooltip : ''}${joined ? '&#10;' + joined : ''}">
+          <div class="sidebar-user" title="${esc(u.ownerEmail)}&#10;${esc(u.deviceName)}${u.appVersion ? ' · v' + esc(u.appVersion) : ''}${u.update ? '&#10;update: ' + esc(u.update.state) + (u.update.target ? ' ' + esc(u.update.target) : '') + (u.update.error ? ' — ' + esc(u.update.error) : '') : ''}${location ? '&#10;' + esc(location) : ''}${timeTooltip ? '&#10;' + timeTooltip : ''}${joined ? '&#10;' + joined : ''}">
             <div class="sidebar-user-avatar">
               ${userAvatar(u)}
               <span class="sidebar-status-dot ${isOnline ? 'online' : 'offline'}"></span>
