@@ -39,7 +39,7 @@ export const GET: APIRoute = async (context) => {
         try {
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), 4000);
-          const pingRes = await fetch(d.tunnelUrl + '/ping', { signal: ctrl.signal });
+          const pingRes = await fetch(d.tunnelUrl + '/ping', { signal: ctrl.signal, redirect: 'manual' });
           clearTimeout(timer);
           const pingData = await pingRes.json() as { ok?: boolean };
           pingResult = { ok: !!pingData.ok, latencyMs: Date.now() - start };

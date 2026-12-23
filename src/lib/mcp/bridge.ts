@@ -14,6 +14,7 @@
  */
 
 import { signBlob, sha256B64url, sha256Hex, randomId, nowSec } from './crypto';
+import { normalizeTunnelUrl } from '../tunnelUrl';
 import type { McpEnv, McpPrincipal } from './oauth';
 
 const ONLINE_THRESHOLD_MS = 15 * 60 * 1000; // same window as api/device/list.ts
@@ -37,17 +38,6 @@ export type BridgeResult =
   | { ok: true; result: any }
   | { ok: false; code: 'unreachable' | 'outdated' | 'disabled' | 'unauthorized' | 'error'; message: string };
 
-function isTunnelUrl(value: unknown): value is string {
-  if (typeof value !== 'string' || !value) return false;
-  try {
-    const u = new URL(value);
-    const h = u.hostname.toLowerCase();
-    return u.protocol === 'https:' && (h.endsWith('.trycloudflare.com') || h === 'patapim.ai' || h.endsWith('.patapim.ai'));
-  } catch {
-    return false;
-  }
-}
-
 /** The account's computers, one per name (a re-paired machine leaves stale records behind). */
 export async function listComputers(env: McpEnv, googleId: string): Promise<Computer[]> {
   const raw = await env.LICENSES.get(`devices:${googleId}`);
@@ -61,7 +51,7 @@ export async function listComputers(env: McpEnv, googleId: string): Promise<Comp
     let d: any;
     try { d = JSON.parse(deviceRaw); } catch { return null; }
     const seen = d.lastSeen ? new Date(d.lastSeen).getTime() : 0;
-    const tunnelUrl = isTunnelUrl(d.tunnelUrl) ? d.tunnelUrl : null;
+    const tunnelUrl = normalizeTunnelUrl(d.tunnelUrl);
     const computer: Computer = {
       token: entry.token,
       name: String(d.deviceName || entry.deviceName || 'PATAPIM Desktop'),
@@ -133,6 +123,7 @@ export async function callComputer(
         Authorization: `Bearer ${await mintBridgeToken(computer.token, principal, bodyJson)}`,
       },
       body: bodyJson,
+      redirect: 'manual',
       signal: ctrl.signal,
     });
     let data: any = null;
