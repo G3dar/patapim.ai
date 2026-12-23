@@ -13,20 +13,35 @@
  * Protocol recap: the host streams `snapshot` messages (~30fps ceiling) whose
  * `data` is a serialized VIEWPORT-ONLY frame. Repainting in place would never
  * grow the client's scrollback, so newer hosts also send:
- *   scrolled  – rows that left the host viewport since THIS client's previous
- *               frame (server-side per-client accounting, capped at one
- *               viewport; repaint/reflow scrolls are already excluded)
- *   alt       – whether the host mirror is on the alternate screen buffer
- *   cols/rows – host dims, so "N lines" means the same width on both ends
- *   seq       – output watermark for staleness detection
+ *   scrolled     – rows that left the host viewport since THIS client's
+ *                  previous frame (server-side per-client accounting;
+ *                  repaint/reflow scrolls are already excluded)
+ *   scrolledData – (hosts ≥ 2026-10-02) those rows themselves, serialized
+ *                  with attributes from the host mirror's scrollback, joined
+ *                  by \r\n, no trailing newline
+ *   alt          – whether the host mirror is on the alternate screen buffer
+ *   cols/rows    – host dims
+ *   seq          – output watermark for staleness detection
  *
- * The client pushes its top `scrolled` rows — which ARE the previous frame's
- * dying lines — into its own scrollback (LF at the bottom row scrolls one line
- * up), then clears and repaints. Every gate below exists because pushing the
- * wrong rows DUPLICATES content the user already scrolled past:
- *   - real-dims gate: pushed rows only align when the local xterm is actually
- *     at host dims AT WRITE TIME (a follower mid-resize round-trip is not);
- *     compare against the live terminal, never a shadow copy of host messages.
+ * With `scrolledData` the client erases its stale frame IN PLACE (ESC[2J never
+ * touches scrollback), prints the host rows from the top, LFs them into its
+ * scrollback from the bottom row, then clears and repaints the frame. Its
+ * scrollback is therefore a mirror of the host's — the only correct answer
+ * when the TUI rewrote rows in place before they scrolled off (Claude Code
+ * at every reply boundary; the old count-only protocol either pushed the
+ * client's stale copy or, once the host's text check failed, dropped the
+ * whole burst: the "remote cuts my text" seam diagnosed on CASA 2026-10-02).
+ *
+ * LEGACY (count only, old hosts): the client pushes its top `scrolled` rows —
+ * which ARE the previous frame's dying lines — into its own scrollback (LF at
+ * the bottom row scrolls one line up), capped at one viewport, then clears
+ * and repaints. Every gate below exists because pushing the wrong rows
+ * DUPLICATES content the user already scrolled past:
+ *   - real-dims gate (legacy path only): pushed rows only align when the
+ *     local xterm is actually at host dims AT WRITE TIME (a follower
+ *     mid-resize round-trip is not); compare against the live terminal, never
+ *     a shadow copy of host messages. Host-shipped rows are written even on a
+ *     mismatch — content beats formatting, and the frame repaint follows.
  *   - alt gate: the alt buffer has no scrollback — newline-pushing there just
  *     destroys visible rows. And when the host has RETURNED to the normal
  *     buffer (alt === false) while this client is stuck on alt (the frame that
@@ -41,8 +56,8 @@
 /**
  * Decide how to apply one snapshot message.
  *
- * @param {{ data:string, scrolled?:number, alt?:boolean, cols?:number,
- *           rows?:number, seq?:number }} msg - wire fields of the snapshot
+ * @param {{ data:string, scrolled?:number, scrolledData?:string, alt?:boolean,
+ *           cols?:number, rows?:number, seq?:number }} msg - wire fields of the snapshot
  * @param {{ cols:number, rows:number, bufferType:string, lastSeq?:number }} view
  *   - read off the REAL local xterm at write time:
  *     cols/rows = terminal.cols/rows, bufferType = buffer.active.type,
@@ -68,12 +83,30 @@ export function planSnapshotApply(msg, view) {
   const inAlt = view.bufferType === 'alternate';
   const exitAlt = msg.alt === false && inAlt;
   const dimsAgree = !msg.cols || (view.cols === msg.cols && view.rows === msg.rows);
-  const scrolled = (dimsAgree && (!inAlt || exitAlt))
-    ? Math.min(Math.max(0, msg.scrolled | 0), rows)
-    : 0;
+  const canPush = !inAlt || exitAlt; // the alt buffer has no scrollback
+  const count = Math.max(0, msg.scrolled | 0);
+  const hasRows = count > 0 && typeof msg.scrolledData === 'string' && msg.scrolledData.length > 0;
 
   const prefix = exitAlt ? '\x1b[?1049l' : '';
-  const preserve = scrolled > 0 ? '\x1b[' + rows + ';1H' + '\n'.repeat(scrolled) : '';
+  let preserve = '';
+  if (canPush && hasRows) {
+    // Host-shipped rows. Erase the stale frame in place, print the rows from
+    // the top (auto-wrap reproduces the host's wrapped rows at matching cols),
+    // then LF from the bottom row to push them into scrollback. After `count`
+    // rows + a final CRLF, min(count, rows-1) of them are still on screen
+    // (count < rows: all of them on rows 1..count; count ≥ rows: the last
+    // rows-1 on rows 1..rows-1, the rest already scrolled) — exactly the LFs
+    // needed. On a cols mismatch (follower mid round-trip) extra wraps can
+    // leave a few rows for the repaint to erase; content still beats dropping
+    // the whole batch, which is what the legacy gate did.
+    const inView = Math.min(count, rows - 1);
+    preserve = '\x1b[0m\x1b[2J\x1b[H' + msg.scrolledData + '\r\n'
+      + '\x1b[' + rows + ';1H' + '\n'.repeat(inView);
+  } else if (canPush && dimsAgree && count > 0) {
+    // Legacy host (count only): recycle this frame's top rows, capped at one
+    // viewport — that is all the previous frame holds.
+    preserve = '\x1b[' + rows + ';1H' + '\n'.repeat(Math.min(count, rows));
+  }
   // ?2026 (synchronized update) wraps the repaint against tearing on renderers
   // that honor it (harmless no-op on xterm.js); SGR reset before 2J so cleared
   // cells don't inherit a stale background; no \x1b[3J ever — a viewport
@@ -131,20 +164,39 @@ export function applyUnscroll(term, n) {
  * into an unmounted xterm and then appending the full history duplicates the
  * entire buffer — instead: keep only the LATEST frame and the SUM of the
  * `scrolled` deltas (each delta is relative to the frame before it, so the
- * sum is what sequential application would have pushed; anything beyond one
- * viewport is blank rows and gets capped at apply time by planSnapshotApply).
+ * sum is what sequential application would have pushed). When every frame
+ * carried `scrolledData`, the rows are concatenated in order so the merged
+ * frame ships them all; a frame without rows (legacy host) or an `unscroll`
+ * (rows cannot be netted out of a string) degrades the merge to the legacy
+ * count-only push, capped at apply time by planSnapshotApply.
  */
 export class PendingSnapshotAccumulator {
   constructor() {
     this._msg = null;
     this._scrolled = 0;
+    this._data = '';
+    this._legacy = false;
   }
 
   /** @param {object} msg - a snapshot wire message */
   add(msg) {
+    const scrolled = Math.max(0, msg.scrolled | 0);
+    const unscroll = Math.max(0, msg.unscroll | 0);
+    if (scrolled > 0 && !this._legacy) {
+      if (typeof msg.scrolledData === 'string' && msg.scrolledData.length > 0) {
+        this._data = this._data ? this._data + '\r\n' + msg.scrolledData : msg.scrolledData;
+      } else {
+        this._legacy = true;
+        this._data = '';
+      }
+    }
     // `unscroll` retracts rows an earlier accumulated push would have added —
     // net them out (nothing was written yet, so there is nothing to splice).
-    this._scrolled = Math.max(0, this._scrolled + Math.max(0, msg.scrolled | 0) - Math.max(0, msg.unscroll | 0));
+    if (unscroll > 0) {
+      this._legacy = true;
+      this._data = '';
+    }
+    this._scrolled = Math.max(0, this._scrolled + scrolled - unscroll);
     this._msg = { ...msg, unscroll: 0 };
   }
 
@@ -152,14 +204,17 @@ export class PendingSnapshotAccumulator {
   take() {
     if (!this._msg) return null;
     const merged = { ...this._msg, scrolled: this._scrolled };
-    this._msg = null;
-    this._scrolled = 0;
+    if (this._data && !this._legacy) merged.scrolledData = this._data;
+    else delete merged.scrolledData;
+    this.clear();
     return merged;
   }
 
   clear() {
     this._msg = null;
     this._scrolled = 0;
+    this._data = '';
+    this._legacy = false;
   }
 
   get hasPending() {
